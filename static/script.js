@@ -98,6 +98,9 @@ async function createClip() {
     const quality =
         document.getElementById("quality").value;
 
+    const enhance =
+        document.getElementById("enhance").checked;
+
     const status =
         document.getElementById("status");
 
@@ -186,7 +189,8 @@ async function createClip() {
                     url: url,
                     start: start,
                     end: end,
-                    quality: quality
+                    quality: quality,
+                    enhance: enhance
 
                 })
 

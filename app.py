@@ -3,6 +3,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import subprocess
+import sys
 import os
 import uuid
 import re
@@ -10,8 +11,6 @@ import re
 app = FastAPI()
 
 app.mount("/static", StaticFiles(directory="static"), name="static")
-
-FFMPEG_PATH = r"C:\Users\azriel cerezo\OneDrive\Documents\FFmpeg\ffmpeg-9.0.1-essentials_build\ffmpeg-9.0.1-essentials_build\bin"
 
 CLIPS_FOLDER = "clips"
 
@@ -23,6 +22,7 @@ class ClipRequest(BaseModel):
     start: str
     end: str
     quality: str = "best"
+    enhance: bool = False
 
 
 def timestamp_to_seconds(timestamp):
@@ -58,6 +58,11 @@ def validate_timestamp(timestamp):
 
     except ValueError:
         return False
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -121,10 +126,15 @@ def create_clip(request: ClipRequest):
     try:
 
         command = [
-            "yt-dlp",
+            sys.executable,
+            "-m",
+            "yt_dlp",
 
-            "--ffmpeg-location",
-            FFMPEG_PATH,
+            "--js-runtimes",
+            "node",
+
+            "--remote-components",
+            "ejs:github",
 
             "--download-sections",
             f"*{request.start}-{request.end}",
@@ -145,7 +155,9 @@ def create_clip(request: ClipRequest):
 
         subprocess.run(
             command,
-            check=True
+            check=True,
+            capture_output=True,
+            text=True
         )
 
         if not os.path.exists(output_file):
@@ -153,6 +165,34 @@ def create_clip(request: ClipRequest):
                 "success": False,
                 "error": "The clip was not created."
             }
+
+        if request.enhance:
+            enhanced_file = os.path.join(
+                CLIPS_FOLDER,
+                f"{clip_id}_enhanced.mp4"
+            )
+            try:
+                subprocess.run(
+                    [
+                        "ffmpeg",
+                        "-y",
+                        "-i", output_file,
+                        "-vf", "hqdn3d=1.5:1.5:6:6,unsharp=5:5:0.8:5:5:0.0,deband",
+                        "-c:v", "libx264",
+                        "-crf", "18",
+                        "-preset", "veryfast",
+                        "-c:a", "copy",
+                        "-movflags", "+faststart",
+                        enhanced_file
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True
+                )
+                os.replace(enhanced_file, output_file)
+            finally:
+                if os.path.exists(enhanced_file):
+                    os.remove(enhanced_file)
 
         return {
             "success": True,
@@ -165,10 +205,17 @@ def create_clip(request: ClipRequest):
         }
 
     except subprocess.CalledProcessError as error:
+        details = (error.stderr or error.stdout or "").strip()
+        if details:
+            print(details, file=sys.stderr)
+            last_line = details.splitlines()[-1]
+            message = f"Video processing failed ({error.returncode}): {last_line}"
+        else:
+            message = f"Video processing failed. Error code: {error.returncode}"
 
         return {
             "success": False,
-            "error": f"Video processing failed. Error code: {error.returncode}"
+            "error": message
         }
 
     except Exception as error:
